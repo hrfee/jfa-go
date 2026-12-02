@@ -376,7 +376,7 @@ func (app *appContext) TelegramVerifiedInvite(gc *gin.Context) {
 	pin := gc.Param("pin")
 	token, ok := app.telegram.TokenVerified(pin)
 	if ok && app.config.Section("telegram").Key("require_unique").MustBool(false) && app.telegram.UserExists(token.Username) {
-		app.discord.DeleteVerifiedToken(pin)
+		app.telegram.DeleteVerifiedToken(pin)
 		respondBool(400, false, gc)
 		return
 	}
