@@ -96,7 +96,10 @@ type PasswordReset struct {
 	Internal bool      `json:"Internal,omitempty"`
 }
 
-func validatePWR(app *appContext, fname string, attempt int) {
+// validatePWR reads the reset file at fname and sends its PIN/link to the user it's for.
+// Jellyfin truncates the file and then writes to it, so each reset causes two write events, and the contents may already be there for both.
+// sent stores the last PIN sent for each file, so that a reset is only sent once.
+func validatePWR(app *appContext, fname string, sent map[string]string) {
 	currentTime := time.Now()
 	if !strings.Contains(fname, "passwordreset") {
 		return
@@ -110,6 +113,9 @@ func validatePWR(app *appContext, fname string, attempt int) {
 	err = json.Unmarshal(data, &pwr)
 	if len(pwr.Pin) == 0 || err != nil {
 		app.debug.Printf(lm.FailedReading, fname, err)
+		return
+	}
+	if sent[fname] == pwr.Pin {
 		return
 	}
 	app.info.Printf(lm.NewPWRForUser, pwr.Username)
@@ -131,12 +137,14 @@ func validatePWR(app *appContext, fname string, attempt int) {
 		} else if err := app.sendByID(msg, user.ID); err != nil {
 			app.err.Printf(lm.FailedSendPWRMessage, pwr.Username, name, err)
 		} else {
+			sent[fname] = pwr.Pin
 			app.err.Printf(lm.SentPWRMessage, pwr.Username, name)
 		}
 	}
 }
 
 func monitorFS(app *appContext, watcher *fsnotify.Watcher) {
+	sent := map[string]string{}
 	for {
 		select {
 		case event, ok := <-watcher.Events:
@@ -144,7 +152,7 @@ func monitorFS(app *appContext, watcher *fsnotify.Watcher) {
 				return
 			}
 			if event.Has(fsnotify.Write) {
-				validatePWR(app, event.Name, 0)
+				validatePWR(app, event.Name, sent)
 			}
 		case err, ok := <-watcher.Errors:
 			if !ok {
@@ -156,10 +164,11 @@ func monitorFS(app *appContext, watcher *fsnotify.Watcher) {
 }
 
 func monitorPolling(app *appContext, watcher *pollingWatcher.Watcher) {
+	sent := map[string]string{}
 	for {
 		select {
 		case event := <-watcher.Event:
-			validatePWR(app, event.Path, 0)
+			validatePWR(app, event.Path, sent)
 		case err := <-watcher.Error:
 			app.err.Printf(lm.FailedStartDaemon, "PWR (polling)", err)
 			return
